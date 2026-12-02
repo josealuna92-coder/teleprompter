@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>Teleprompter</title>
+<style>
+/* VOICE: herramienta de grabación, sobria, nocturna
+   IDEA: un teleprompter de estudio con la lectura pegada al lente
+   PICTURE: la propia cámara a pantalla completa con la franja de texto arriba
+   COLOUR and TYPE: negro, blanco, acento rojo de grabación; system-ui pesado
+   LAYOUT: editor en una columna; en modo grabación, texto arriba y controles abajo */
+:root{--bg:#0d0f12;--panel:#171a1f;--line:#2a2f37;--ink:#f3f5f7;--mut:#9aa3ae;--acc:#ff3b30;--ok:#34c759;
+  --fs:34px;--bandh:32vh;--off:0px;--shade:.5;--fw:600;--fill:0}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+button,input,textarea,select{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:12px;background:#262b33;padding:0 14px;cursor:pointer;font-weight:600}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+/* ---------- Editor ---------- */
+#setup{max-width:640px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 18px) 16px 120px}
+h1{font-size:28px;line-height:1.1;margin:0 0 4px}
+.sub{color:var(--mut);margin:0 0 16px;font-size:14px}
+textarea{width:100%;min-height:38vh;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:17px;line-height:1.5;resize:vertical}
+.meta{display:flex;justify-content:space-between;color:var(--mut);font-size:13px;margin:6px 2px 18px}
+.grid{display:grid;gap:14px}
+.row{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.row label{display:flex;justify-content:space-between;font-size:15px;font-weight:600}
+.row label b{font-variant-numeric:tabular-nums;color:var(--mut);font-weight:600}
+.row small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
+input[type=range]{width:100%;height:36px;accent-color:#fff}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.seg button{background:#22262d;font-size:14px}.seg button.on{background:#fff;color:#000}
+.chk{display:flex;align-items:center;gap:10px;font-weight:600}
+.chk input{width:22px;height:22px;accent-color:#fff}
+#go{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);max-width:608px;margin:0 auto;min-height:56px;font-size:18px;background:#fff;color:#000;border-radius:16px}
+#err{color:#ff8a80;font-size:14px;margin-top:10px;display:none}
+/* ---------- Escenario ---------- */
+#stage{position:fixed;inset:0;background:#000;display:none;overflow:hidden;touch-action:none}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#fill{position:absolute;inset:0;pointer-events:none;opacity:var(--fill);transition:opacity .6s;
+  box-shadow:inset 0 0 0 7vw #fff, inset 0 0 60px 9vw rgba(255,255,255,.85)}
+#band{position:absolute;left:0;right:0;top:var(--off);height:var(--bandh);overflow:hidden;
+  background:rgba(0,0,0,var(--shade));transition:background .6s;
+  -webkit-mask-image:linear-gradient(#000 0,#000 72%,transparent 100%);mask-image:linear-gradient(#000 0,#000 72%,transparent 100%)}
+#txt{position:absolute;left:0;right:0;top:0;padding:0 6vw 60vh;white-space:pre-wrap;text-align:center;
+  font-size:var(--fs);line-height:1.32;font-weight:var(--fw);will-change:transform;text-shadow:0 2px 6px rgba(0,0,0,.8)}
+#guide{position:absolute;left:0;right:0;height:0;pointer-events:none}
+#guide::before,#guide::after{content:"";position:absolute;top:-8px;border:8px solid transparent}
+#guide::before{left:4px;border-left-color:var(--acc)}#guide::after{right:4px;border-right-color:var(--acc)}
+#camerr{position:absolute;left:16px;right:16px;top:45%;display:none;background:#2a0f0f;border:1px solid #ff3b30;border-radius:14px;padding:14px;font-size:15px;line-height:1.45;z-index:5}
+#count{position:absolute;inset:0;display:none;place-items:center;font-size:30vw;font-weight:800;color:#fff;text-shadow:0 4px 30px #000;pointer-events:none}
+#toast{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 150px);transform:translateX(-50%);background:rgba(0,0,0,.75);
+  padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none;white-space:nowrap}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:10px 10px calc(env(safe-area-inset-bottom) + 10px);
+  background:linear-gradient(transparent,rgba(0,0,0,.85) 30%);display:grid;gap:8px}
+.r{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center}
+.r button{background:rgba(40,44,52,.85);font-size:15px;min-width:44px;padding:0 10px}
+#spd{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;font-size:14px;color:#ddd}
+#lux{font-size:12px;color:#ddd;min-width:70px;line-height:1.2}
+.r button{flex:0 1 auto}
+#play{min-width:72px;font-size:20px;background:#fff;color:#000}
+#rec{min-width:110px;background:var(--acc);color:#fff}
+#rec.on{animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.6}}
+@media (prefers-reduced-motion:reduce){#rec.on{animation:none}}
+/* ---------- Resultado ---------- */
+#res{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;flex-direction:column;gap:12px;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+#res video{flex:1;min-height:0;width:100%;background:#000;border-radius:14px;object-fit:contain}
+#res .r button,#res .r a{flex:1}
+#res a{display:grid;place-items:center;min-height:48px;border-radius:12px;background:#fff;color:#000;font-weight:700;text-decoration:none}
+#res p{margin:0;color:var(--mut);font-size:13px;text-align:center}
+</style>
+</head>
+<body>
+
+<section id="setup">
+  <h1>Teleprompter</h1>
+  <p class="sub"><b>Versión 4</b> · Pega tu guion, ajusta y pulsa Empezar. El texto se lee pegado a la cámara frontal.</p>
+  <textarea id="script" placeholder="Escribe o pega aquí tu guion…"></textarea>
+  <div class="meta"><span id="wc">0 palabras</span><span id="dur">≈ 0:00 a ritmo normal</span></div>
+
+  <div class="grid">
+    <div class="row"><label for="sSpeed">Velocidad <b id="vSpeed"></b></label><input id="sSpeed" type="range" min="10" max="200" step="5"><small>También se cambia con − y + mientras grabas.</small></div>
+    <div class="row"><label for="sFs">Tamaño de letra <b id="vFs"></b></label><input id="sFs" type="range" min="20" max="64" step="1"></div>
+    <div class="row"><label for="sBand">Alto de la franja de texto <b id="vBand"></b></label><input id="sBand" type="range" min="15" max="60" step="1"><small>Más baja = tus ojos se mueven menos y miras más al lente.</small></div>
+    <div class="row"><label for="sOff">Separación desde arriba <b id="vOff"></b></label><input id="sOff" type="range" min="0" max="120" step="2"><small>Súbelo si la cámara del A15 tapa la primera línea.</small></div>
+    <div class="row"><label for="sRead">Línea de lectura <b id="vRead"></b></label><input id="sRead" type="range" min="0" max="40" step="1"><small>Dónde se ubica la línea que lees (flechas rojas). 0 = pegada arriba, junto a la cámara.</small></div>
+    <div class="row"><label>Luz</label>
+      <div class="seg" id="segLight"><button data-v="auto">Automática</button><button data-v="on">Relleno fijo</button><button data-v="off">Apagada</button></div>
+      <small>Automática mide la luz de la cámara: si estás oscuro, ilumina los bordes de la pantalla como aro de luz y ajusta la exposición; si hay mucha luz, oscurece el fondo del texto.</small></div>
+    <div class="row"><label class="chk"><input id="cMirror" type="checkbox"> Texto en espejo (solo para vidrio de teleprompter)</label></div>
+    <div class="row"><label class="chk"><input id="cCount" type="checkbox"> Cuenta regresiva de 3 segundos</label></div>
+  </div>
+  <p id="err"></p>
+  <button id="go">Empezar</button>
+</section>
+
+<section id="stage">
+  <video id="cam" playsinline muted autoplay></video>
+  <div id="fill"></div>
+  <div id="band"><div id="txt"></div><div id="guide"></div></div>
+  <div id="camerr"></div>
+  <div id="count"></div>
+  <div id="toast"></div>
+  <div id="bar">
+    <div class="r">
+      <button id="sDown" aria-label="Más lento">−</button><span id="spd"></span><button id="sUp" aria-label="Más rápido">+</button>
+      <button id="fDown" aria-label="Letra más pequeña">A−</button><button id="fUp" aria-label="Letra más grande">A+</button>
+      <button id="lux" aria-label="Modo de luz"></button>
+      <button id="up" aria-label="Subir texto">▲</button><button id="dn" aria-label="Bajar texto">▼</button>
+    </div>
+    <div class="r">
+      <button id="back">Guion</button><button id="restart" aria-label="Volver al inicio">⟲</button>
+      <button id="play" aria-label="Reproducir">▶</button><button id="rec">● Grabar</button>
+    </div>
+  </div>
+</section>
+
+<section id="res">
+  <video id="out" controls playsinline></video>
+  <p id="resInfo"></p>
+  <div class="r"><a id="dl" download>Guardar video</a><button id="share">Compartir</button></div>
+  <div class="r"><button id="again">Otra toma</button></div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const root=document.documentElement.style;
+const DEF={script:"Si eres agente inmobiliario y estás empezando, esto te va a ahorrar meses.\n\nPega aquí tu guion completo. Toca el texto para pausar o seguir, y arrastra con el dedo para moverlo.",
+  speed:45,fs:34,band:32,off:0,read:0,light:"auto",mirror:false,count:true};
+let S={...DEF};
+try{S={...DEF,...JSON.parse(localStorage.getItem("tp-set")||"{}")}}catch(e){}
+if(S.v!==3){S.off=0;S.read=0;S.v=3}
+const save=()=>{try{localStorage.setItem("tp-set",JSON.stringify(S))}catch(e){}};
+
+/* ---------- Editor ---------- */
+const sc=$("script");sc.value=S.script;
+function meta(){const w=(sc.value.trim().match(/\S+/g)||[]).length;const s=Math.round(w/150*60);
+  $("wc").textContent=w+" palabras";$("dur").textContent="≈ "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0")+" a ritmo normal"}
+sc.addEventListener("input",()=>{S.script=sc.value;save();meta()});meta();
+const sliders=[["sSpeed","speed",v=>v+" px/s"],["sFs","fs",v=>v+" px"],["sBand","band",v=>v+"% pantalla"],["sOff","off",v=>v+" px"],["sRead","read",v=>v+"%"]];
+for(const [id,k,f] of sliders){const el=$(id),lab=$("v"+id.slice(1));el.value=S[k];lab.textContent=f(S[k]);
+  el.addEventListener("input",()=>{S[k]=+el.value;lab.textContent=f(S[k]);save();applyLook()})}
+const segs=[...$("segLight").children];
+function paintSeg(){segs.forEach(b=>b.classList.toggle("on",b.dataset.v===S.light))}
+segs.forEach(b=>b.addEventListener("click",()=>{S.light=b.dataset.v;save();paintSeg();paintLux()}));paintSeg();
+$("cMirror").checked=S.mirror;$("cMirror").addEventListener("change",e=>{S.mirror=e.target.checked;save()});
+$("cCount").checked=S.count;$("cCount").addEventListener("change",e=>{S.count=e.target.checked;save()});
+
+function applyLook(){root.setProperty("--fs",S.fs+"px");root.setProperty("--bandh",S.band+"vh");root.setProperty("--off",S.off+"px");
+  $("spd").textContent=S.speed+" px/s";render()}
+
+/* ---------- Cámara ---------- */
+let stream=null,track=null,wake=null;
+async function openCam(){
+  const v={facingMode:"user",width:{ideal:1080},height:{ideal:1920}};
+  try{stream=await navigator.mediaDevices.getUserMedia({video:v,audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch(e){stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});toast("Sin micrófono: grabará sin audio")}
+  track=stream.getVideoTracks()[0];$("cam").srcObject=stream;
+  try{const c=track.getCapabilities?track.getCapabilities():{};const adv={};
+    if(c.exposureMode&&c.exposureMode.includes("continuous"))adv.exposureMode="continuous";
+    if(c.whiteBalanceMode&&c.whiteBalanceMode.includes("continuous"))adv.whiteBalanceMode="continuous";
+    if(Object.keys(adv).length)await track.applyConstraints({advanced:[adv]})}catch(e){}
+}
+function closeCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;track=null}
+async function keepAwake(){try{wake=await navigator.wakeLock.request("screen")}catch(e){}}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&stream)keepAwake()});
+
+/* ---------- Luz automática ---------- */
+const cv=document.createElement("canvas");cv.width=cv.height=32;const cx=cv.getContext("2d",{willReadFrequently:true});
+let lum=128,expT=0,lightTimer=null;
+function measure(){const v=$("cam");if(!v.videoWidth)return;
+  cx.drawImage(v,0,0,32,32);const d=cx.getImageData(0,0,32,32).data;let s=0;
+  for(let i=0;i<d.length;i+=4)s+=.2126*d[i]+.7152*d[i+1]+.0722*d[i+2];
+  lum=lum*.7+(s/(d.length/4))*.3;adapt()}
+function adapt(){
+  let fill=0,shade=.45,fw=600;
+  if(S.light==="on")fill=.9;
+  else if(S.light==="auto"){
+    if(lum<75)fill=Math.min(1,(75-lum)/45+.35);
+    if(lum>165){shade=.7;fw=700}else if(lum<75)shade=.55}
+  root.setProperty("--fill",fill);root.setProperty("--shade",shade);root.setProperty("--fw",fw);
+  if(S.light==="auto"&&track&&Date.now()-expT>1200){expT=Date.now();
+    try{const c=track.getCapabilities().exposureCompensation;
+      if(c){const cur=track.getSettings().exposureCompensation||0;const step=c.step||.33;
+        const tgt=lum<95?cur+step:lum>160?cur-step:cur;const nv=Math.max(c.min,Math.min(c.max,tgt));
+        if(nv!==cur)track.applyConstraints({advanced:[{exposureCompensation:nv}]}).catch(()=>{})}}catch(e){}}
+  paintLux()}
+function paintLux(){const lvl=lum<75?"baja":lum>165?"alta":"bien";
+  $("lux").textContent=(S.light==="auto"?"Luz auto":S.light==="on"?"Relleno":"Luz off")+" · "+lvl}
+$("lux").addEventListener("click",()=>{S.light=S.light==="auto"?"on":S.light==="on"?"off":"auto";save();paintSeg();adapt();toast("Luz: "+$("lux").textContent)});
+
+/* ---------- Scroll ---------- */
+let pos=0,playing=false,last=0,raf=0;
+const txt=$("txt"),band=$("band");
+function readY(){return band.clientHeight*S.read/100}
+function render(){const y=readY();$("guide").style.top=(y+S.fs*.66)+"px";
+  txt.style.transform="translateY("+(y-pos)+"px)"+(S.mirror?" scaleX(-1)":"")}
+function loop(t){const dt=last?(t-last)/1000:0;last=t;
+  if(playing){pos+=S.speed*dt;const end=txt.scrollHeight-window.innerHeight*.6;
+    if(pos>=end){pos=end;setPlay(false);toast("Fin del guion")}}
+  render();raf=requestAnimationFrame(loop)}
+function setPlay(p){playing=p;$("play").textContent=p?"❚❚":"▶";$("play").setAttribute("aria-label",p?"Pausar":"Reproducir")}
+function countdown(){return new Promise(r=>{if(!S.count)return r();let n=3;const c=$("count");c.style.display="grid";c.textContent=n;
+  const iv=setInterval(()=>{n--;if(n<=0){clearInterval(iv);c.style.display="none";r()}else c.textContent=n},1000)})}
+async function startPlay(){if(pos<=0)await countdown();setPlay(true)}
+$("play").addEventListener("click",()=>playing?setPlay(false):startPlay());
+$("restart").addEventListener("click",()=>{setPlay(false);pos=0;toast("Al inicio")});
+const spd=d=>{S.speed=Math.max(10,Math.min(200,S.speed+d));save();$("sSpeed").value=S.speed;$("vSpeed").textContent=S.speed+" px/s";$("spd").textContent=S.speed+" px/s"};
+$("sDown").addEventListener("click",()=>spd(-5));$("sUp").addEventListener("click",()=>spd(5));
+const mv=d=>{if(d<0&&S.read>0)S.read=Math.max(0,S.read-1);else if(d<0)S.off=Math.max(0,S.off-4);else S.read=Math.min(40,S.read+1);save();
+  $("sRead").value=S.read;$("vRead").textContent=S.read+"%";$("sOff").value=S.off;$("vOff").textContent=S.off+" px";applyLook();toast(S.read===0&&S.off===0?"Al máximo arriba":"Línea: "+S.read+"%")};
+$("up").addEventListener("click",()=>mv(-1));$("dn").addEventListener("click",()=>mv(1));
+const fsz=d=>{S.fs=Math.max(20,Math.min(64,S.fs+d));save();$("sFs").value=S.fs;$("vFs").textContent=S.fs+" px";applyLook()};
+$("fDown").addEventListener("click",()=>fsz(-2));$("fUp").addEventListener("click",()=>fsz(2));
+
+/* tocar = pausa/sigue, arrastrar = mover el texto */
+let dragY=null,moved=false;
+band.addEventListener("pointerdown",e=>{dragY=e.clientY;moved=false;band.setPointerCapture(e.pointerId)});
+band.addEventListener("pointermove",e=>{if(dragY===null)return;const d=e.clientY-dragY;
+  if(Math.abs(d)>6||moved){if(!moved)setPlay(false);moved=true;pos=Math.max(0,pos-d);dragY=e.clientY}});
+band.addEventListener("pointerup",()=>{if(!moved)playing?setPlay(false):startPlay();dragY=null});
+band.addEventListener("pointercancel",()=>{dragY=null});
+
+/* ---------- Grabación ---------- */
+let rec=null,chunks=[],mime="",recStart=0,recTimer=null,lastBlob=null;
+function pickMime(){if(!window.MediaRecorder)return null;
+  return ["video/mp4;codecs=avc1.42E01E,mp4a.40.2","video/mp4","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"].find(t=>MediaRecorder.isTypeSupported(t))||""}
+async function startRec(){mime=pickMime();if(mime===null){toast("Este navegador no puede grabar");return}
+  chunks=[];rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8000000}:{});
+  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};rec.onstop=showResult;
+  setPlay(false);await countdown();rec.start(1000);recStart=Date.now();
+  $("rec").classList.add("on");recTimer=setInterval(()=>{const s=Math.floor((Date.now()-recStart)/1000);
+    $("rec").textContent="■ "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0")},500);$("rec").textContent="■ 0:00";
+  const was=S.count;S.count=false;await startPlay();S.count=was}
+function stopRec(){if(rec&&rec.state!=="inactive")rec.stop();setPlay(false);clearInterval(recTimer);$("rec").classList.remove("on");$("rec").textContent="● Grabar"}
+$("rec").addEventListener("click",()=>rec&&rec.state==="recording"?stopRec():startRec());
+function stamp(){const d=new Date(),p=n=>String(n).padStart(2,"0");return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())}
+function showResult(){const type=(rec.mimeType||mime||"video/webm").split(";")[0];lastBlob=new Blob(chunks,{type});
+  const ext=type.includes("mp4")?"mp4":"webm",url=URL.createObjectURL(lastBlob),name="toma-"+stamp()+"."+ext;
+  $("out").src=url;$("dl").href=url;$("dl").download=name;$("dl").dataset.name=name;
+  $("resInfo").textContent=name+" · "+(lastBlob.size/1048576).toFixed(1)+" MB"+(ext==="webm"?" · formato WebM (CapCut y TikTok lo aceptan)":"");
+  $("share").style.display=navigator.canShare&&navigator.canShare({files:[new File([lastBlob],name,{type})]})?"":"none";
+  $("res").style.display="flex"}
+$("share").addEventListener("click",async()=>{try{await navigator.share({files:[new File([lastBlob],$("dl").dataset.name,{type:lastBlob.type})]})}catch(e){}});
+$("again").addEventListener("click",()=>{$("res").style.display="none";$("out").pause();pos=0;render()});
+
+/* ---------- Entrar / salir ---------- */
+function toast(m){const t=$("toast");t.textContent=m;t.style.opacity=1;clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity=0,1600)}
+$("go").addEventListener("click",async()=>{
+  const err=$("err");err.style.display="none";
+  if(!window.isSecureContext||!navigator.mediaDevices){err.textContent="La cámara solo funciona si abres esta página desde una dirección https (no como archivo).";err.style.display="block";return}
+  try{await document.documentElement.requestFullscreen({navigationUI:"hide"})}catch(e){}
+  try{await screen.orientation.lock("portrait")}catch(e){}
+  $("setup").style.display="none";$("stage").style.display="block";
+  txt.textContent=sc.value||" ";pos=0;setPlay(false);applyLook();
+  const ce=$("camerr");ce.style.display="none";
+  try{await openCam()}catch(e){const n=e&&e.name||"Error";
+    const why={NotAllowedError:"Chrome bloqueó la cámara. Si abriste el archivo desde Archivos o Descargas, Chrome no da permiso: hay que abrirlo desde una dirección https. Si ya está en https, toca el candado de la barra de dirección → Permisos → Cámara y Micrófono → Permitir.",
+      NotReadableError:"Otra app está usando la cámara (WhatsApp, TikTok, la cámara de Samsung). Ciérrala y vuelve a Empezar.",
+      NotFoundError:"No se encontró la cámara frontal.",SecurityError:"La página no está en https; Chrome no permite la cámara así.",OverconstrainedError:"La cámara no aceptó la resolución pedida."}[n]||("No se pudo abrir la cámara ("+(e&&e.message||n)+").");
+    ce.textContent=why+" ["+n+"]";ce.style.display="block"}
+  keepAwake();lightTimer=setInterval(measure,400);cancelAnimationFrame(raf);last=0;raf=requestAnimationFrame(loop)});
+$("back").addEventListener("click",()=>{if(rec&&rec.state==="recording")stopRec();
+  clearInterval(lightTimer);cancelAnimationFrame(raf);closeCam();try{wake&&wake.release()}catch(e){}
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  $("stage").style.display="none";$("setup").style.display="block";root.setProperty("--fill",0)});
+window.addEventListener("resize",render);
+applyLook();paintLux();
+}
+</script>
+</body>
+</html>
