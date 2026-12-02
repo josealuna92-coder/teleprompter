@@ -38,8 +38,8 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 #err{color:#ff8a80;font-size:14px;margin-top:10px;display:none}
 /* ---------- Escenario ---------- */
 #stage{position:fixed;inset:0;background:#000;display:none;overflow:hidden;touch-action:none}
-#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
-#cam.fillv{object-fit:cover}
+#view{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);margin:0 auto;width:min(100%,calc(100vh * 9 / 16));aspect-ratio:9/16;overflow:hidden;background:#000}
+#cam{display:block;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
 #fill{position:absolute;inset:0;pointer-events:none;opacity:var(--fill);transition:opacity .6s;
   box-shadow:inset 0 0 0 7vw #fff, inset 0 0 60px 9vw rgba(255,255,255,.85)}
 #band{position:absolute;left:0;right:0;top:var(--off);height:var(--bandh);overflow:hidden;
@@ -60,6 +60,8 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 .r button{background:rgba(40,44,52,.85);font-size:15px;min-width:44px;padding:0 10px}
 #spd{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;font-size:14px;color:#ddd}
 #lux{font-size:12px;color:#ddd;min-width:70px;line-height:1.2}
+#mic{position:relative;font-size:12px;max-width:170px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#ddd}
+#lvl{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--ok);transition:width .08s}
 .r button{flex:0 1 auto}
 #play{min-width:72px;font-size:20px;background:#fff;color:#000}
 #rec{min-width:110px;background:var(--acc);color:#fff}
@@ -78,7 +80,7 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 
 <section id="setup">
   <h1>Teleprompter</h1>
-  <p class="sub"><b>Versión 5</b> · Pega tu guion, ajusta y pulsa Empezar. El texto se lee pegado a la cámara frontal.</p>
+  <p class="sub"><b>Versión 7</b> · Pega tu guion, ajusta y pulsa Empezar. El texto se lee pegado a la cámara frontal.</p>
   <textarea id="script" placeholder="Escribe o pega aquí tu guion…"></textarea>
   <div class="meta"><span id="wc">0 palabras</span><span id="dur">≈ 0:00 a ritmo normal</span></div>
 
@@ -99,7 +101,7 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 </section>
 
 <section id="stage">
-  <video id="cam" playsinline muted autoplay></video>
+  <div id="view"><video id="cam" playsinline muted autoplay></video></div>
   <div id="fill"></div>
   <div id="band"><div id="txt"></div><div id="guide"></div></div>
   <div id="camerr"></div>
@@ -110,7 +112,7 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
       <button id="sDown" aria-label="Más lento">−</button><span id="spd"></span><button id="sUp" aria-label="Más rápido">+</button>
       <button id="fDown" aria-label="Letra más pequeña">A−</button><button id="fUp" aria-label="Letra más grande">A+</button>
       <button id="lux" aria-label="Modo de luz"></button>
-      <button id="frame" aria-label="Encuadre de la cámara">Completo</button>
+      <button id="mic" aria-label="Cambiar micrófono"><span id="micName">Mic</span><i id="lvl"></i></button>
       <button id="up" aria-label="Subir texto">▲</button><button id="dn" aria-label="Bajar texto">▼</button>
     </div>
     <div class="r">
@@ -132,7 +134,7 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 const $=id=>document.getElementById(id);
 const root=document.documentElement.style;
 const DEF={script:"Si eres agente inmobiliario y estás empezando, esto te va a ahorrar meses.\n\nPega aquí tu guion completo. Toca el texto para pausar o seguir, y arrastra con el dedo para moverlo.",
-  speed:45,fs:34,band:32,off:0,read:0,fit:"full",light:"auto",mirror:false,count:true};
+  speed:45,fs:34,band:32,off:0,read:0,mic:"",light:"auto",mirror:false,count:true};
 let S={...DEF};
 try{S={...DEF,...JSON.parse(localStorage.getItem("tp-set")||"{}")}}catch(e){}
 if(S.v!==3){S.off=0;S.read=0;S.v=3}
@@ -158,7 +160,7 @@ function applyLook(){root.setProperty("--fs",S.fs+"px");root.setProperty("--band
 /* ---------- Cámara ---------- */
 let stream=null,track=null,wake=null;
 async function openCam(){
-  const v={facingMode:"user",resizeMode:"none"};
+  const v={facingMode:"user",width:{ideal:1920},height:{ideal:1440},resizeMode:"none"};
   try{stream=await navigator.mediaDevices.getUserMedia({video:v,audio:{echoCancellation:true,noiseSuppression:true}})}
   catch(e){stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});toast("Sin micrófono: grabará sin audio")}
   track=stream.getVideoTracks()[0];$("cam").srcObject=stream;
@@ -167,8 +169,29 @@ async function openCam(){
     if(c.whiteBalanceMode&&c.whiteBalanceMode.includes("continuous"))adv.whiteBalanceMode="continuous";
     if(c.zoom&&typeof c.zoom.min==="number")adv.zoom=c.zoom.min;
     if(Object.keys(adv).length)await track.applyConstraints({advanced:[adv]})}catch(e){}
-  setTimeout(()=>{const s=track&&track.getSettings();if(s&&s.width)toast("Cámara "+s.width+"×"+s.height+(s.zoom?" · zoom "+s.zoom:""))},800);
+  await listMics();const cur=stream.getAudioTracks()[0];
+  const want=(S.mic&&mics.some(m=>m.deviceId===S.mic))?S.mic:(mics.find(m=>EXT.test(m.label))||{}).deviceId;
+  if(want&&cur&&cur.getSettings().deviceId!==want)await setMic(want);else{paintMic();meter()}
+  setTimeout(()=>{const s=track&&track.getSettings();if(s&&s.width)toast("Cámara "+s.width+"×"+s.height+" · "+micLabel())},800);
 }
+/* ---------- Micrófono ---------- */
+const EXT=/usb|boya|headset|bluetooth|wired|extern|lav|wireless/i;
+let mics=[],actx=null,an=null,abuf=null,asrc=null;
+async function listMics(){try{mics=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput")}catch(e){mics=[]}}
+function micLabel(){const t=stream&&stream.getAudioTracks()[0];return t?(t.label||"Micrófono"):"Sin micrófono"}
+function paintMic(){$("micName").textContent="Mic: "+micLabel()}
+async function setMic(id){const lab=(mics.find(m=>m.deviceId===id)||{}).label||"",ext=EXT.test(lab);let a;
+  try{a=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:id},echoCancellation:!ext,noiseSuppression:!ext,autoGainControl:!ext}})}catch(e){toast("No se pudo usar ese micrófono");return false}
+  stream.getAudioTracks().forEach(t=>{t.stop();stream.removeTrack(t)});stream.addTrack(a.getAudioTracks()[0]);
+  S.mic=id;save();paintMic();meter();return true}
+function meter(){try{const t=stream.getAudioTracks()[0];if(!t)return;
+  actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume();if(asrc)asrc.disconnect();
+  asrc=actx.createMediaStreamSource(new MediaStream([t]));an=actx.createAnalyser();an.fftSize=512;abuf=new Uint8Array(an.fftSize);asrc.connect(an)}catch(e){}}
+$("mic").addEventListener("click",async()=>{if(!stream)return;await listMics();if(actx)actx.resume();
+  if(mics.length<2){toast("Solo hay un micrófono: conecta el Boya y vuelve a Empezar");return}
+  const cur=(stream.getAudioTracks()[0]||{getSettings:()=>({})}).getSettings().deviceId;
+  const i=mics.findIndex(m=>m.deviceId===cur);const nx=mics[(i+1)%mics.length];
+  if(await setMic(nx.deviceId))toast("Mic: "+micLabel())});
 function closeCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;track=null}
 async function keepAwake(){try{wake=await navigator.wakeLock.request("screen")}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&stream)keepAwake()});
@@ -206,6 +229,8 @@ function render(){const y=readY();$("guide").style.top=(y+S.fs*.66)+"px";
 function loop(t){const dt=last?(t-last)/1000:0;last=t;
   if(playing){pos+=S.speed*dt;const end=txt.scrollHeight-window.innerHeight*.6;
     if(pos>=end){pos=end;setPlay(false);toast("Fin del guion")}}
+  if(rec&&rec.state==="recording")drawFrame();
+  if(an){an.getByteTimeDomainData(abuf);let m=0;for(let i=0;i<abuf.length;i++)m=Math.max(m,Math.abs(abuf[i]-128));$("lvl").style.width=Math.min(100,m/128*250)+"%"}
   render();raf=requestAnimationFrame(loop)}
 function setPlay(p){playing=p;$("play").textContent=p?"❚❚":"▶";$("play").setAttribute("aria-label",p?"Pausar":"Reproducir")}
 function countdown(){return new Promise(r=>{if(!S.count)return r();let n=3;const c=$("count");c.style.display="grid";c.textContent=n;
@@ -219,9 +244,7 @@ const mv=d=>{if(d<0&&S.read>0)S.read=Math.max(0,S.read-1);else if(d<0)S.off=Math
   $("sRead").value=S.read;$("vRead").textContent=S.read+"%";$("sOff").value=S.off;$("vOff").textContent=S.off+" px";applyLook();toast(S.read===0&&S.off===0?"Al máximo arriba":"Línea: "+S.read+"%")};
 $("up").addEventListener("click",()=>mv(-1));$("dn").addEventListener("click",()=>mv(1));
 const fsz=d=>{S.fs=Math.max(20,Math.min(64,S.fs+d));save();$("sFs").value=S.fs;$("vFs").textContent=S.fs+" px";applyLook()};
-$("fDown").addEventListener("click",()=>fsz(-2));
-function paintFrame(){$("cam").classList.toggle("fillv",S.fit==="fill");$("frame").textContent=S.fit==="fill"?"Llenar":"Completo"}
-$("frame").addEventListener("click",()=>{S.fit=S.fit==="fill"?"full":"fill";save();paintFrame();toast(S.fit==="fill"?"Llenar pantalla (recorta)":"Encuadre completo (lo que se graba)")});paintFrame();$("fUp").addEventListener("click",()=>fsz(2));
+$("fDown").addEventListener("click",()=>fsz(-2));$("fUp").addEventListener("click",()=>fsz(2));
 
 /* tocar = pausa/sigue, arrastrar = mover el texto */
 let dragY=null,moved=false;
@@ -233,10 +256,19 @@ band.addEventListener("pointercancel",()=>{dragY=null});
 
 /* ---------- Grabación ---------- */
 let rec=null,chunks=[],mime="",recStart=0,recTimer=null,lastBlob=null;
+/* video vertical 9:16: recorta el centro de la cámara */
+const oc=document.createElement("canvas"),ox=oc.getContext("2d");let crop=null;
+function setupCanvas(){const v=$("cam"),w=v.videoWidth,h=v.videoHeight,r=9/16;
+  let cw,ch;if(w/h>r){ch=h;cw=Math.round(h*r)}else{cw=w;ch=Math.round(w/r)}
+  const oh=ch>=1080?1920:1280;oc.height=oh;oc.width=Math.round(oh*r);crop=[(w-cw)/2,(h-ch)/2,cw,ch]}
+function drawFrame(){if(crop)ox.drawImage($("cam"),crop[0],crop[1],crop[2],crop[3],0,0,oc.width,oc.height)}
 function pickMime(){if(!window.MediaRecorder)return null;
   return ["video/mp4;codecs=avc1.42E01E,mp4a.40.2","video/mp4","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"].find(t=>MediaRecorder.isTypeSupported(t))||""}
 async function startRec(){mime=pickMime();if(mime===null){toast("Este navegador no puede grabar");return}
-  chunks=[];rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8000000}:{});
+  if(!$("cam").videoWidth){toast("La cámara aún no está lista");return}
+  setupCanvas();drawFrame();
+  const out=new MediaStream([...oc.captureStream(30).getVideoTracks(),...stream.getAudioTracks()]);
+  chunks=[];rec=new MediaRecorder(out,mime?{mimeType:mime,videoBitsPerSecond:8000000}:{});
   rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};rec.onstop=showResult;
   setPlay(false);await countdown();rec.start(1000);recStart=Date.now();
   $("rec").classList.add("on");recTimer=setInterval(()=>{const s=Math.floor((Date.now()-recStart)/1000);
