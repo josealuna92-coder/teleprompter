@@ -46,7 +46,7 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
-import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -58,6 +58,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -133,18 +134,21 @@ class MainActivity : AppCompatActivity() {
     private var lastBright = -2f
 
     private val ui = Handler(Looper.getMainLooper())
+    private val engine = AudioEngine()
+    private var micChoice = 0
     private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     private val permLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
             if (res[Manifest.permission.CAMERA] == true) startCamera()
             else toast("Sin permiso de cámara no se puede grabar")
-            if (res[Manifest.permission.RECORD_AUDIO] == false) toast("Sin permiso de micrófono: grabará sin audio")
+            if (res[Manifest.permission.RECORD_AUDIO] == true) startAudio()
+            else toast("Sin permiso de micrófono: grabará sin audio")
         }
 
     private val deviceCb = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { paintMic() }
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) { paintMic() }
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { micChanged() }
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) { micChanged() }
     }
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -172,14 +176,20 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (inStage) hideBars()
+        if (inStage) {
+            hideBars()
+            startAudio()
+        }
     }
 
     override fun onPause() {
         super.onPause()
         if (recording != null) stopRec()
         setPlaying(false)
+        if (inStage) ui.postDelayed({ if (recording == null && !screenActive()) engine.stop() }, 7000)
     }
+
+    private fun screenActive(): Boolean = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
 
     // ---------- Guardar / cargar ----------
     private fun load() {
@@ -275,16 +285,46 @@ class MainActivity : AppCompatActivity() {
 
     private fun paintMic() {
         if (!inStage) return
-        val n = micName()
-        micBtn.text = if (n.isNotEmpty()) "Mic: " + n else "Mic: teléfono"
+        val n = engine.routedName
+        micBtn.text = if (n.isEmpty()) "Mic: …" else "Mic: " + n
     }
 
     private fun setLevel(amp: Double) {
         if (!inStage) return
-        val f = (amp * 3.0).coerceIn(0.0, 1.0)
-        val lp = levelBar.layoutParams
-        lp.width = (levelTrack.width * f).toInt()
-        levelBar.layoutParams = lp
+        levelBar.pivotX = 0f
+        levelBar.scaleX = (amp * 2.5).coerceIn(0.0, 1.0).toFloat()
+    }
+
+    /** Micrófonos disponibles: primero los externos (Boya por USB-C), al final el del teléfono. */
+    private fun micOptions(): List<AudioDeviceInfo?> {
+        val builtin = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+        val list = mutableListOf<AudioDeviceInfo?>()
+        list.addAll(externalMics())
+        list.add(builtin)
+        return list
+    }
+
+    private fun startAudio() {
+        if (!inStage) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        val opts = micOptions()
+        micChoice = micChoice.coerceIn(0, opts.size - 1)
+        if (!engine.start(opts[micChoice])) toast("No se pudo abrir el micrófono")
+        ui.postDelayed({ if (inStage) { paintMic(); toast("Micrófono: " + engine.routedName) } }, 1300)
+    }
+
+    private fun micChanged() {
+        if (!inStage || recording != null) return
+        micChoice = 0
+        startAudio()
+    }
+
+    private fun nextMic() {
+        if (recording != null) { toast("No se puede cambiar el micrófono mientras grabas"); return }
+        val opts = micOptions()
+        if (opts.size < 2) { toast("Solo está el micrófono del teléfono. Conecta el receptor del Boya por USB-C."); return }
+        micChoice = (micChoice + 1) % opts.size
+        startAudio()
     }
 
     // ---------- Pantalla 1: guion y ajustes ----------
@@ -453,7 +493,7 @@ class MainActivity : AppCompatActivity() {
         add(r1, pill("▼") { moveRead(1) })
 
         luxBtn = pill("Luz") { cycleLight() }
-        micBtn = pill("Mic") { toast(micText()) }
+        micBtn = pill("Mic") { nextMic() }
         micBtn.maxWidth = dpi(200)
         micBtn.setSingleLine(true)
         add(r2, luxBtn)
@@ -476,7 +516,8 @@ class MainActivity : AppCompatActivity() {
 
         levelTrack = FrameLayout(this).apply { background = round(0x33FFFFFF, 2f) }
         levelBar = View(this).apply { background = round(0xFF34C759.toInt(), 2f) }
-        levelTrack.addView(levelBar, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
+        levelTrack.addView(levelBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        levelBar.scaleX = 0f
 
         bar.addView(r1)
         bar.addView(r2)
@@ -501,7 +542,7 @@ class MainActivity : AppCompatActivity() {
         val need = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (need.isEmpty()) startCamera() else permLauncher.launch(need.toTypedArray())
+        if (need.isEmpty()) { startCamera(); startAudio() } else permLauncher.launch(need.toTypedArray())
     }
 
     private fun leaveStage() {
@@ -511,6 +552,7 @@ class MainActivity : AppCompatActivity() {
         Choreographer.getInstance().removeFrameCallback(frameCb)
         ui.removeCallbacksAndMessages(null)
         try { audio.unregisterAudioDeviceCallback(deviceCb) } catch (e: Exception) {}
+        engine.stop()
         cameraProvider?.unbindAll()
         camera = null
         videoCapture = null
@@ -597,6 +639,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 applyPos()
             }
+            setLevel(engine.level)
             lastFrame = frameTimeNanos
             Choreographer.getInstance().postFrameCallback(this)
         }
@@ -630,6 +673,7 @@ class MainActivity : AppCompatActivity() {
                 bmp.recycle()
             }
             adaptLight()
+            paintMic()
             ui.postDelayed(this, 500)
         }
     }
@@ -691,23 +735,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- Grabación ----------
-    @SuppressLint("MissingPermission")
+    // El video sale de CameraX sin audio; el audio lo graba AudioEngine con el micrófono elegido
+    // (el Boya si está conectado) y al final se juntan en un solo .mp4 en la Galería.
     private fun startRec() {
         val vc = videoCapture
         if (vc == null) { toast("La cámara aún no está lista"); return }
         val name = "toma-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val cv = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/Teleprompter")
-        }
-        val out = MediaStoreOutputOptions.Builder(contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            .setContentValues(cv)
-            .build()
-        var pending = vc.output.prepareRecording(this, out)
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            pending = pending.withAudioEnabled()
-        }
+        val vFile = File(cacheDir, "take-video.mp4")
+        val aFile = File(cacheDir, "take-audio.m4a")
+        vFile.delete()
+        aFile.delete()
+        val out = FileOutputOptions.Builder(vFile).build()
+        val pending = vc.output.prepareRecording(this, out)
         setPlaying(false)
         shareBtn.visibility = View.GONE
         countdown {
@@ -716,27 +755,31 @@ class MainActivity : AppCompatActivity() {
                 when (ev) {
                     is VideoRecordEvent.Start -> {
                         recStart = System.currentTimeMillis()
-                        recBtn.text = "■ 0:00"
+                        engine.beginRecording(aFile)
+                        if (inStage) recBtn.text = "■ 0:00"
                     }
                     is VideoRecordEvent.Status -> {
                         val s = (System.currentTimeMillis() - recStart) / 1000
-                        recBtn.text = "■ " + (s / 60) + ":" + String.format(Locale.US, "%02d", s % 60)
-                        setLevel(ev.recordingStats.audioStats.audioAmplitude)
+                        if (inStage) recBtn.text = "■ " + (s / 60) + ":" + String.format(Locale.US, "%02d", s % 60)
                     }
                     is VideoRecordEvent.Finalize -> {
                         recording = null
-                        if (inStage) {
-                            recBtn.text = "● Grabar"
-                            setLevel(0.0)
-                        }
-                        val uri = ev.outputResults.outputUri
-                        if (uri != Uri.EMPTY) {
-                            lastUri = uri
-                            if (inStage) shareBtn.visibility = View.VISIBLE
-                            toast("Video guardado en la Galería (Movies/Teleprompter)")
-                        } else {
-                            toast("No se pudo guardar el video (error " + ev.error + ")")
-                        }
+                        if (inStage) recBtn.text = "Guardando…"
+                        val videoOk = vFile.exists() && vFile.length() > 0
+                        Thread {
+                            val audioOk = engine.endRecording()
+                            val uri = if (videoOk) Merge.toGallery(this, vFile, if (audioOk) aFile else null, name) else null
+                            runOnUiThread {
+                                if (inStage) recBtn.text = "● Grabar"
+                                if (uri != null) {
+                                    lastUri = uri
+                                    if (inStage) shareBtn.visibility = View.VISIBLE
+                                    toast(if (audioOk) "Video guardado en la Galería (Movies/Teleprompter)" else "Video guardado, pero sin audio")
+                                } else {
+                                    toast("No se pudo guardar el video (error " + ev.error + ")")
+                                }
+                            }
+                        }.start()
                     }
                     else -> {}
                 }
