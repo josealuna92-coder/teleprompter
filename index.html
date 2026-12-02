@@ -38,7 +38,8 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 #err{color:#ff8a80;font-size:14px;margin-top:10px;display:none}
 /* ---------- Escenario ---------- */
 #stage{position:fixed;inset:0;background:#000;display:none;overflow:hidden;touch-action:none}
-#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
+#cam.fillv{object-fit:cover}
 #fill{position:absolute;inset:0;pointer-events:none;opacity:var(--fill);transition:opacity .6s;
   box-shadow:inset 0 0 0 7vw #fff, inset 0 0 60px 9vw rgba(255,255,255,.85)}
 #band{position:absolute;left:0;right:0;top:var(--off);height:var(--bandh);overflow:hidden;
@@ -77,7 +78,7 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 
 <section id="setup">
   <h1>Teleprompter</h1>
-  <p class="sub"><b>Versión 4</b> · Pega tu guion, ajusta y pulsa Empezar. El texto se lee pegado a la cámara frontal.</p>
+  <p class="sub"><b>Versión 5</b> · Pega tu guion, ajusta y pulsa Empezar. El texto se lee pegado a la cámara frontal.</p>
   <textarea id="script" placeholder="Escribe o pega aquí tu guion…"></textarea>
   <div class="meta"><span id="wc">0 palabras</span><span id="dur">≈ 0:00 a ritmo normal</span></div>
 
@@ -109,6 +110,7 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
       <button id="sDown" aria-label="Más lento">−</button><span id="spd"></span><button id="sUp" aria-label="Más rápido">+</button>
       <button id="fDown" aria-label="Letra más pequeña">A−</button><button id="fUp" aria-label="Letra más grande">A+</button>
       <button id="lux" aria-label="Modo de luz"></button>
+      <button id="frame" aria-label="Encuadre de la cámara">Completo</button>
       <button id="up" aria-label="Subir texto">▲</button><button id="dn" aria-label="Bajar texto">▼</button>
     </div>
     <div class="r">
@@ -130,7 +132,7 @@ input[type=range]{width:100%;height:36px;accent-color:#fff}
 const $=id=>document.getElementById(id);
 const root=document.documentElement.style;
 const DEF={script:"Si eres agente inmobiliario y estás empezando, esto te va a ahorrar meses.\n\nPega aquí tu guion completo. Toca el texto para pausar o seguir, y arrastra con el dedo para moverlo.",
-  speed:45,fs:34,band:32,off:0,read:0,light:"auto",mirror:false,count:true};
+  speed:45,fs:34,band:32,off:0,read:0,fit:"full",light:"auto",mirror:false,count:true};
 let S={...DEF};
 try{S={...DEF,...JSON.parse(localStorage.getItem("tp-set")||"{}")}}catch(e){}
 if(S.v!==3){S.off=0;S.read=0;S.v=3}
@@ -156,14 +158,16 @@ function applyLook(){root.setProperty("--fs",S.fs+"px");root.setProperty("--band
 /* ---------- Cámara ---------- */
 let stream=null,track=null,wake=null;
 async function openCam(){
-  const v={facingMode:"user",width:{ideal:1080},height:{ideal:1920}};
+  const v={facingMode:"user",resizeMode:"none"};
   try{stream=await navigator.mediaDevices.getUserMedia({video:v,audio:{echoCancellation:true,noiseSuppression:true}})}
   catch(e){stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false});toast("Sin micrófono: grabará sin audio")}
   track=stream.getVideoTracks()[0];$("cam").srcObject=stream;
   try{const c=track.getCapabilities?track.getCapabilities():{};const adv={};
     if(c.exposureMode&&c.exposureMode.includes("continuous"))adv.exposureMode="continuous";
     if(c.whiteBalanceMode&&c.whiteBalanceMode.includes("continuous"))adv.whiteBalanceMode="continuous";
+    if(c.zoom&&typeof c.zoom.min==="number")adv.zoom=c.zoom.min;
     if(Object.keys(adv).length)await track.applyConstraints({advanced:[adv]})}catch(e){}
+  setTimeout(()=>{const s=track&&track.getSettings();if(s&&s.width)toast("Cámara "+s.width+"×"+s.height+(s.zoom?" · zoom "+s.zoom:""))},800);
 }
 function closeCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;track=null}
 async function keepAwake(){try{wake=await navigator.wakeLock.request("screen")}catch(e){}}
@@ -215,7 +219,9 @@ const mv=d=>{if(d<0&&S.read>0)S.read=Math.max(0,S.read-1);else if(d<0)S.off=Math
   $("sRead").value=S.read;$("vRead").textContent=S.read+"%";$("sOff").value=S.off;$("vOff").textContent=S.off+" px";applyLook();toast(S.read===0&&S.off===0?"Al máximo arriba":"Línea: "+S.read+"%")};
 $("up").addEventListener("click",()=>mv(-1));$("dn").addEventListener("click",()=>mv(1));
 const fsz=d=>{S.fs=Math.max(20,Math.min(64,S.fs+d));save();$("sFs").value=S.fs;$("vFs").textContent=S.fs+" px";applyLook()};
-$("fDown").addEventListener("click",()=>fsz(-2));$("fUp").addEventListener("click",()=>fsz(2));
+$("fDown").addEventListener("click",()=>fsz(-2));
+function paintFrame(){$("cam").classList.toggle("fillv",S.fit==="fill");$("frame").textContent=S.fit==="fill"?"Llenar":"Completo"}
+$("frame").addEventListener("click",()=>{S.fit=S.fit==="fill"?"full":"fill";save();paintFrame();toast(S.fit==="fill"?"Llenar pantalla (recorta)":"Encuadre completo (lo que se graba)")});paintFrame();$("fUp").addEventListener("click",()=>fsz(2));
 
 /* tocar = pausa/sigue, arrastrar = mover el texto */
 let dragY=null,moved=false;
